@@ -1,0 +1,429 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Conceptual Two-Storey RC Building: Model, Preliminary Takeoff and Estimate</title>
+<style>
+:root{--bg:#e8ecef;--ink:#14232f;--mut:#4b5a66;--ac:#17608f;--rust:#9c3f17;--ln:#c5ced5}
+*{box-sizing:border-box}
+body{margin:0;font:15px/1.5 system-ui,-apple-system,"Segoe UI",Roboto,sans-serif;background:var(--bg);color:var(--ink)}
+header{padding:12px 16px;background:var(--ink);color:#fff;display:flex;flex-wrap:wrap;gap:8px 16px;align-items:center;justify-content:space-between}
+h1{font-size:1.1rem;margin:0}h2{font-size:1.05rem;margin:20px 0 8px}h3{font-size:.95rem;margin:14px 0 6px}
+#notice{margin:0;padding:10px 16px;background:#fbeee6;border-left:6px solid var(--rust);color:#4a1d08;font-size:.9rem}
+nav{display:flex;gap:4px;padding:8px 16px 0;flex-wrap:wrap;border-bottom:1px solid var(--ln);background:#dfe5e9}
+[role=tab]{border:1px solid var(--ln);border-bottom:0;background:#f2f5f7;padding:8px 12px;border-radius:6px 6px 0 0;font:inherit;cursor:pointer;color:var(--ink)}
+[role=tab][aria-selected=true]{background:#fff;font-weight:700;color:var(--ac)}
+main{padding:16px;max-width:1240px;margin:auto}
+section[hidden]{display:none}
+.panel{background:#fff;border:1px solid var(--ln);border-radius:8px;padding:14px 16px;margin-bottom:14px}
+button.b{font:inherit;border:1px solid var(--ac);background:#fff;color:var(--ac);padding:6px 12px;border-radius:6px;cursor:pointer}
+button.b[aria-pressed=true],button.b.pri{background:var(--ac);color:#fff}
+header button.b{border-color:#fff;background:transparent;color:#fff}
+:focus-visible{outline:3px solid #f2a900;outline-offset:2px}
+.tb{display:flex;flex-wrap:wrap;gap:6px;margin-bottom:8px}
+#view{position:relative;width:100%;height:68vh;min-height:380px;background:linear-gradient(#f7fafc,#d9e2e8);border:1px solid var(--ln);border-radius:8px;overflow:hidden}
+#view canvas{display:block;width:100%;height:100%}
+#glmsg{position:absolute;inset:0;display:none;align-items:center;justify-content:center;padding:24px;text-align:center;font-weight:600;color:#7a1f1f}
+.hint{color:var(--mut);font-size:.85rem}
+fieldset{border:1px solid var(--ln);border-radius:8px;margin:0 0 14px;padding:10px 14px;background:#fff}
+legend{font-weight:700;padding:0 6px}
+.grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(230px,1fr));gap:10px 16px}
+.f label{display:block;font-size:.85rem;color:var(--mut)}
+.f input,.f select{width:100%;font:inherit;padding:6px 8px;border:1px solid #8796a2;border-radius:6px;background:#fff;color:var(--ink)}
+.f input[aria-invalid=true],td input[aria-invalid=true]{border-color:#b00020;background:#fdecee}
+.err{display:block;color:#b00020;font-size:.8rem;min-height:1em}
+#errs{background:#fdecee;border:1px solid #b00020;color:#6b0014;border-radius:8px;padding:8px 14px;margin-bottom:12px}
+#errs:empty{display:none}
+.tw{overflow-x:auto}
+table{border-collapse:collapse;width:100%;font-size:.88rem}
+th,td{border:1px solid var(--ln);padding:5px 8px;text-align:right;white-space:nowrap}
+th:first-child,td:first-child{text-align:left;white-space:normal}
+th{background:#eef2f5}
+tr.tot td{font-weight:700;background:#f4f7f9}
+td input{width:96px;font:inherit;padding:3px 5px;text-align:right;border:1px solid #8796a2;border-radius:4px}
+code{background:#eef2f5;padding:1px 4px;border-radius:3px}
+li{margin-bottom:3px}
+.tag{font-weight:700;color:var(--rust)}
+@media print{
+ header .tb,nav,.tb,#view,#errs,.noprint{display:none!important}
+ section[hidden]{display:block!important}#p-model{display:none!important}
+ body{background:#fff}.panel,fieldset{border-color:#999}
+ input,select{border:0!important;background:none!important}
+}
+</style>
+</head>
+<body>
+<header>
+ <h1>Conceptual Building Model, Preliminary Takeoff and Estimate</h1>
+ <div class="tb" style="margin:0">
+  <button class="b" id="btnPrint" type="button">Print / save summary</button>
+  <button class="b" id="btnCsv" type="button">Export estimate (CSV)</button>
+ </div>
+</header>
+<p id="notice" role="note"><strong>Conceptual and educational use only.</strong> Simplified calculations and estimates here are not construction documents, not a code-compliance check, and not a substitute for the design and review of a licensed structural engineer. All default values are example assumptions, not project-specific or code-approved values.</p>
+<nav role="tablist" aria-label="Sections">
+ <button role="tab" data-t="model" aria-selected="true">3D Model</button>
+ <button role="tab" data-t="inputs" aria-selected="false">Building Inputs</button>
+ <button role="tab" data-t="analysis" aria-selected="false">Preliminary Analysis</button>
+ <button role="tab" data-t="cost" aria-selected="false">Quantity and Cost Estimate</button>
+ <button role="tab" data-t="assump" aria-selected="false">Assumptions and Limitations</button>
+</nav>
+<main>
+ <div id="errs" role="alert" aria-live="assertive"></div>
+ <section id="p-model" role="tabpanel">
+  <div class="tb" id="toggles" role="group" aria-label="Model visibility"></div>
+  <div id="view" aria-label="Interactive 3D model. Drag to orbit, scroll or pinch to zoom, right-drag or two-finger drag to pan."><div id="glmsg" role="status"></div></div>
+  <p class="hint">Drag to orbit, scroll or pinch to zoom, right-drag or two-finger drag to pan. Footings and walls are conceptual shapes. Walls are non-structural and are drawn between columns.</p>
+ </section>
+ <section id="p-inputs" role="tabpanel" hidden>
+  <p class="hint">Every value below is an editable <strong>example assumption</strong>. Length and bay spacing stay linked: editing length or bay count recomputes spacing, and editing spacing recomputes length. The model, analysis and estimate refresh on every valid change.</p>
+  <form id="form" novalidate onsubmit="return false"></form>
+ </section>
+ <section id="p-analysis" role="tabpanel" hidden><div id="analysis"></div></section>
+ <section id="p-cost" role="tabpanel" hidden><div id="cost"></div></section>
+ <section id="p-assump" role="tabpanel" hidden><div id="assump"></div></section>
+</main>
+
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js" onerror="window.__no3d=1"></script>
+<script src="https://cdn.jsdelivr.net/npm/three@0.128.0/examples/js/controls/OrbitControls.js" onerror="window.__no3d=1"></script>
+<script>
+"use strict";
+const $=s=>document.querySelector(s);
+const esc=s=>String(s).replace(/[&<>"]/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;"}[c]));
+const f=(x,d=2)=>Number(x).toLocaleString("en-US",{minimumFractionDigits:d,maximumFractionDigits:d});
+
+/* ---------- Input specification: [id,label,unit,default,{g:>0,i:integer,mx:max}] ---------- */
+const SPEC=[
+["Geometry (example values)",[
+["len","Building length (X)","m",10,{g:1,mx:200}],["nbx","Bays along X","bays",2,{g:1,i:1,mx:12}],["sx","Bay spacing X","m",5,{g:1,mx:50}],
+["wid","Building width (Y)","m",8,{g:1,mx:200}],["nby","Bays along Y","bays",2,{g:1,i:1,mx:12}],["sy","Bay spacing Y","m",4,{g:1,mx:50}],
+["ns","Storey count","storeys",2,{g:1,i:1,mx:6}],["hs","Storey height (floor to floor)","m",3,{g:1,mx:6}]]],
+["Members (example values)",[
+["slab","Slab thickness","mm",150,{g:1,mx:600}],["bb","Beam width","mm",250,{g:1,mx:1500}],["bd","Beam depth (overall, includes slab)","mm",450,{g:1,mx:2500}],
+["cw","Column width (X)","mm",300,{g:1,mx:2000}],["cd","Column depth (Y)","mm",300,{g:1,mx:2000}],
+["wh","Wall height","m",2.55,{g:1,mx:6}],["wt","Wall thickness","mm",150,{g:1,mx:600}],["ow","Wall opening deduction (doors/windows)","% of wall area",15,{mx:90}],
+["fl","Footing plan size (square)","m",1.5,{g:1,mx:10}],["fdp","Footing thickness","m",0.4,{g:1,mx:3}],
+["iw","Interior walls","select",null,{}]]],
+["Materials (example values)",[
+["gc","Reinforced concrete unit weight","kN/m³",24,{g:1,mx:30}],["fc","Concrete strength f'c","MPa",21,{g:1,mx:100}],
+["gs","Reinforcing steel unit weight","kN/m³",78.5,{g:1,mx:90}],["fy","Reinforcing steel yield strength fy","MPa",275,{g:1,mx:700}],
+["rs","Rebar quantity factor: slabs","kg/m³ concrete",80,{mx:400}],["rbm","Rebar quantity factor: beams","kg/m³ concrete",150,{mx:400}],
+["rc","Rebar quantity factor: columns","kg/m³ concrete",180,{mx:400}],["rf","Rebar quantity factor: footings","kg/m³ concrete",70,{mx:400}]]],
+["Loads (example values, unfactored service level)",[
+["ll","Floor live load","kPa",2,{mx:20}],["rl","Roof load (live)","kPa",1,{mx:20}],["lw","Wall load per m² of wall face","kN/m²",2.5,{mx:20}],
+["lf","Floor finish load","kPa",1.1,{mx:20}],["lr","Roofing load","kPa",0.15,{mx:20}]]],
+["Estimate allowances",[
+["waste","Waste allowance (applied to material cost)","%",5,{mx:100}],["cont","Contingency (applied to direct cost plus waste)","%",10,{mx:100}],
+["cur","Currency label","text",null,{}]]]
+];
+const IW=[["none","None (exterior walls only)"],["x","Interior lines parallel to X"],["y","Interior lines parallel to Y"],["both","Both directions"]];
+const FIELDS=SPEC.flatMap(g=>g[1]);
+
+(function buildForm(){
+ const form=$("#form");
+ SPEC.forEach(([title,items])=>{
+  const fs=document.createElement("fieldset");fs.innerHTML="<legend>"+esc(title)+"</legend>";
+  const g=document.createElement("div");g.className="grid";
+  items.forEach(([id,label,unit,def])=>{
+   const d=document.createElement("div");d.className="f";
+   let ctl;
+   if(id==="iw")ctl='<select id="iw">'+IW.map(o=>'<option value="'+o[0]+'"'+(o[0]==="both"?" selected":"")+'>'+o[1]+'</option>').join("")+"</select>";
+   else if(id==="cur")ctl='<input id="cur" type="text" maxlength="8" value="PHP" aria-describedby="e_cur">';
+   else ctl='<input id="'+id+'" type="number" step="any" inputmode="decimal" value="'+def+'" aria-describedby="e_'+id+'">';
+   d.innerHTML='<label for="'+id+'">'+esc(label)+(unit&&unit!=="select"&&unit!=="text"?" ("+esc(unit)+")":"")+"</label>"+ctl+'<span class="err" id="e_'+id+'"></span>';
+   g.appendChild(d);
+  });
+  fs.appendChild(g);form.appendChild(fs);
+ });
+})();
+
+function readInputs(){
+ const v={},errs={},list=[];
+ FIELDS.forEach(([id,label,unit,def,o])=>{
+  const el=$("#"+id);
+  if(id==="iw"){v.iw=el.value;return}
+  if(id==="cur"){const s=el.value.trim();if(!s)errs.cur="Enter a currency label, for example PHP.";v.cur=s.slice(0,8)||"PHP";return}
+  const raw=el.value.trim(),n=Number(raw);v[id]=n;
+  if(raw===""||!isFinite(n))errs[id]="Enter a number.";
+  else if(n<0)errs[id]="Must not be negative.";
+  else if(o.g&&n<=0)errs[id]="Must be greater than zero.";
+  else if(o.i&&!Number.isInteger(n))errs[id]="Whole number required.";
+  else if(o.mx&&n>o.mx)errs[id]="Maximum for this tool is "+o.mx+".";
+ });
+ FIELDS.forEach(([id])=>{const el=$("#"+id),e=errs[id];$("#e_"+id).textContent=e||"";el.setAttribute("aria-invalid",e?"true":"false")});
+ if(Object.keys(errs).length)return{v,errs,list:["Fix the highlighted fields: "+Object.keys(errs).map(k=>FIELDS.find(x=>x[0]===k)[1]).join(", ")+"."]};
+ if(Math.abs(v.nbx*v.sx-v.len)>0.01)list.push("Building length (X) must equal bays × spacing X.");
+ if(Math.abs(v.nby*v.sy-v.wid)>0.01)list.push("Building width (Y) must equal bays × spacing Y.");
+ if(v.wh>v.hs)list.push("Wall height cannot exceed the storey height.");
+ if(v.bd/1000>=v.hs)list.push("Beam depth must be less than the storey height.");
+ if(v.slab>=v.bd)list.push("Slab thickness must be less than the overall beam depth.");
+ if(v.cw/1000>=v.sx||v.cd/1000>=v.sy)list.push("Column size must be smaller than the bay spacing.");
+ if(v.fl<Math.max(v.cw,v.cd)/1000)list.push("Footing plan size must be at least as large as the column.");
+ if(v.fl>Math.min(v.sx,v.sy))list.push("Footings would overlap. Reduce footing size or increase bay spacing.");
+ return{v,errs,list};
+}
+
+/* ---------- Calculation model ---------- */
+function calc(v){
+ const t=v.slab/1e3,bb=v.bb/1e3,bd=v.bd/1e3,cw=v.cw/1e3,cd=v.cd/1e3,wt=v.wt/1e3;
+ const {nbx,nby,ns,hs,sx,sy,wh,fl,fdp,gc}=v;
+ const L=nbx*sx,W=nby*sy;
+ const xs=[...Array(nbx+1)].map((_,i)=>i*sx),ys=[...Array(nby+1)].map((_,j)=>j*sy);
+ const tx=xs.map((_,i)=>i==0||i==nbx?sx/2:sx),ty=ys.map((_,j)=>j==0||j==nby?sy/2:sy);
+ const wX=j=>j==0||j==nby||v.iw=="x"||v.iw=="both",wY=i=>i==0||i==nbx||v.iw=="y"||v.iw=="both";
+ let nLx=0,nLy=0;ys.forEach((_,j)=>{if(wX(j))nLx++});xs.forEach((_,i)=>{if(wY(i))nLy++});
+ const wallLen=nLx*L+nLy*W,perim=2*(L+W),op=1-v.ow/100;
+ const dn=bd-t,nc=(nbx+1)*(nby+1),BL=(nby+1)*L+(nbx+1)*W,hc=hs-t;
+ const q={vs:ns*L*W*t,vb:ns*bb*dn*BL,vc:ns*cw*cd*hc*nc,vf:nc*fl*fl*fdp,
+  fs:ns*L*W,fb:ns*(bb+2*dn)*BL,fc:ns*2*(cw+cd)*hc*nc,ff:nc*4*fl*fdp,
+  wallGross:ns*wallLen*wh,wallNet:ns*wallLen*wh*op,fin:ns*L*W,roof:L*W};
+ q.wallVol=q.wallNet*wt;q.vt=q.vs+q.vb+q.vc+q.vf;
+ q.rebar={s:q.vs*v.rs,b:q.vb*v.rbm,c:q.vc*v.rc,f:q.vf*v.rf};
+ q.rebarT=q.rebar.s+q.rebar.b+q.rebar.c+q.rebar.f;
+ q.steelVol=q.rebarT*9.81/1000/v.gs;
+ const wb=bb*dn*gc,wl=wh*op*v.lw,qs=t*gc,colW=cw*cd*hc*gc;
+ const st=[];
+ for(let k=1;k<=ns;k++){
+  const roof=k==ns,r={k,roof,slab:L*W*qs,beams:BL*wb,cols:nc*colW,walls:wallLen*wl,fin:L*W*(roof?v.lr:v.lf),live:L*W*(roof?v.rl:v.ll)};
+  r.dead=r.slab+r.beams+r.cols+r.walls+r.fin;st.push(r);
+ }
+ const D=st.reduce((a,r)=>a+r.dead,0),Lv=st.reduce((a,r)=>a+r.live,0),fsw=q.vf*gc;
+ const cols=[];let sumP=0;
+ for(let j=0;j<=nby;j++)for(let i=0;i<=nbx;i++){
+  let d=0,l=0;
+  for(let k=1;k<=ns;k++){const roof=k==ns,A=tx[i]*ty[j];
+   d+=(qs+(roof?v.lr:v.lf))*A+wb*(tx[i]+ty[j])+colW+wl*((wX(j)?tx[i]:0)+(wY(i)?ty[j]:0));
+   l+=(roof?v.rl:v.ll)*A;}
+  cols.push({i,j,D:d,L:l,P:d+l,type:(i==0||i==nbx?1:0)+(j==0||j==nby?1:0),A:tx[i]*ty[j]});sumP+=d+l;
+ }
+ const beams=[];
+ [["X-direction edge beam","x",0],["X-direction interior beam","x",1],["Y-direction edge beam","y",0],["Y-direction interior beam","y",1]].forEach(([nm,dir,idx])=>{
+  const n=dir=="x"?nby:nbx;if(idx==1&&n<2)return;
+  const trib=dir=="x"?ty[idx]:tx[idx],span=dir=="x"?sx:sy,hasWall=dir=="x"?wX(idx):wY(idx);
+  [ns>1?"Typical floor":null,"Roof"].forEach(lv=>{
+   if(!lv)return;const roof=lv=="Roof";
+   const dd=(qs+(roof?v.lr:v.lf))*trib+wb+(!roof&&hasWall?wl:0),ll=(roof?v.rl:v.ll)*trib,w=dd+ll;
+   beams.push({nm,lv,trib,span,dd,ll,w,M:w*span*span/8,V:w*span/2});
+  });
+ });
+ return{v,t,bb,bd,cw,cd,wt,L,W,xs,ys,tx,ty,wX,wY,nLx,nLy,wallLen,perim,op,dn,nc,BL,hc,q,wb,wl,qs,colW,st,D,Lv,fsw,cols,sumP,beams,H:ns*hs};
+}
+
+/* ---------- 3D view ---------- */
+let M=null,scene,cam,ren,ctl,G={},vis={frame:1,walls:1,slabs:1,foot:1,dims:1,grid:1},gl3=false;
+const TOG=[["frame","Structural framing"],["walls","Walls"],["slabs","Slabs"],["foot","Footings"],["dims","Dimensions"],["grid","Grid lines"]];
+(function toggles(){
+ const box=$("#toggles");
+ TOG.forEach(([k,l])=>{const b=document.createElement("button");b.type="button";b.className="b";b.textContent=l;b.setAttribute("aria-pressed","true");
+  b.onclick=()=>{vis[k]=vis[k]?0:1;b.setAttribute("aria-pressed",vis[k]?"true":"false");applyVis()};box.appendChild(b)});
+ const r=document.createElement("button");r.type="button";r.className="b";r.textContent="Reset view";r.onclick=()=>fitCam();box.appendChild(r);
+})();
+function applyVis(){if(!gl3)return;for(const k in G)G[k].visible=!!vis[k]}
+function init3D(){
+ const host=$("#view"),msg=$("#glmsg");
+ if(window.__no3d||typeof THREE==="undefined"||!THREE.OrbitControls){
+  msg.style.display="flex";msg.textContent="The 3D view could not load because the Three.js library was blocked or is offline. Inputs, analysis and cost estimate still work. Check your connection and reload to see the model.";return}
+ try{
+  scene=new THREE.Scene();cam=new THREE.PerspectiveCamera(45,1,0.1,1000);
+  ren=new THREE.WebGLRenderer({antialias:true,alpha:true});ren.setPixelRatio(Math.min(devicePixelRatio||1,2));
+  host.insertBefore(ren.domElement,msg);
+  ctl=new THREE.OrbitControls(cam,ren.domElement);ctl.enableDamping=true;
+  scene.add(new THREE.AmbientLight(0xffffff,0.7));
+  const dl=new THREE.DirectionalLight(0xffffff,0.8);dl.position.set(30,50,20);scene.add(dl);
+  ["frame","walls","slabs","foot","dims","grid"].forEach(k=>{G[k]=new THREE.Group();scene.add(G[k])});
+  gl3=true;
+  new ResizeObserver(resize).observe(host);
+  (function loop(){requestAnimationFrame(loop);if(host.clientWidth>0){ctl.update();ren.render(scene,cam)}})();
+ }catch(e){msg.style.display="flex";msg.textContent="The 3D view could not start in this browser (WebGL unavailable). The other sections still work."}
+}
+function resize(){if(!gl3)return;const h=$("#view");if(!h.clientWidth)return;ren.setSize(h.clientWidth,h.clientHeight,false);cam.aspect=h.clientWidth/h.clientHeight;cam.updateProjectionMatrix()}
+function fitCam(){
+ if(!gl3||!M)return;const s=Math.max(M.L,M.W,M.H);
+ ctl.target.set(M.L/2,M.H/2,M.W/2);cam.position.set(M.L/2+s*1.5,M.H+s*0.9,M.W/2+s*1.8);cam.near=s/100;cam.far=s*50;cam.updateProjectionMatrix();ctl.update();
+}
+const MAT=typeof THREE==="undefined"?{}:{
+ col:new THREE.MeshLambertMaterial({color:0x7d858c}),beam:new THREE.MeshLambertMaterial({color:0xa4abb1}),
+ slab:new THREE.MeshLambertMaterial({color:0xcfd5d9,transparent:true,opacity:0.55}),
+ wall:new THREE.MeshLambertMaterial({color:0xd6b08c,transparent:true,opacity:0.8}),foot:new THREE.MeshLambertMaterial({color:0x5c6268}),
+ edge:new THREE.LineBasicMaterial({color:0x2a3640}),dim:new THREE.LineBasicMaterial({color:0x9c3f17}),
+ grid:new THREE.LineDashedMaterial({color:0x17608f,dashSize:0.5,gapSize:0.3})
+};
+function clearG(){for(const k in G){const g=G[k];while(g.children.length){const c=g.children.pop();c.traverse(o=>{if(o.geometry)o.geometry.dispose();if(o.material&&o.material.map){o.material.map.dispose();o.material.dispose()}})}}}
+function box(w,h,d,x,y,z,mat,grp,edges){
+ const g=new THREE.BoxGeometry(w,h,d),m=new THREE.Mesh(g,mat);m.position.set(x,y,z);G[grp].add(m);
+ if(edges){const e=new THREE.LineSegments(new THREE.EdgesGeometry(g),MAT.edge);e.position.copy(m.position);G[grp].add(e)}
+}
+function label(text,x,y,z,size,grp,color){
+ const c=document.createElement("canvas");c.width=256;c.height=64;const g=c.getContext("2d");
+ g.fillStyle="rgba(255,255,255,0.85)";g.fillRect(0,0,256,64);g.fillStyle=color||"#14232f";g.font="bold 30px system-ui,sans-serif";g.textAlign="center";g.textBaseline="middle";g.fillText(text,128,34);
+ const sp=new THREE.Sprite(new THREE.SpriteMaterial({map:new THREE.CanvasTexture(c),depthTest:false}));
+ sp.position.set(x,y,z);sp.scale.set(size*4,size,1);sp.renderOrder=10;G[grp].add(sp);
+}
+function line(a,b,mat,grp){const g=new THREE.BufferGeometry().setFromPoints([new THREE.Vector3(...a),new THREE.Vector3(...b)]);const l=new THREE.Line(g,mat);if(mat.isLineDashedMaterial)l.computeLineDistances();G[grp].add(l)}
+function build3D(m){
+ if(!gl3)return;clearG();
+ const {v,xs,ys,L,W,t,bb,dn,cw,cd,wt,hc}=m,{ns,hs,nbx,nby,sx,sy,wh,fl,fdp}=v,ls=Math.max(L,W,m.H)*0.04;
+ for(let k=1;k<=ns;k++){
+  const e0=(k-1)*hs,e1=k*hs;
+  xs.forEach((x,i)=>ys.forEach((z,j)=>box(cw,hc,cd,x,e0+hc/2,z,MAT.col,"frame",1)));
+  ys.forEach((z,j)=>{for(let i=0;i<nbx;i++)box(sx-cw,dn,bb,xs[i]+sx/2,e1-t-dn/2,z,MAT.beam,"frame",1)});
+  xs.forEach((x,i)=>{for(let j=0;j<nby;j++)box(bb,dn,sy-cd,x,e1-t-dn/2,ys[j]+sy/2,MAT.beam,"frame",1)});
+  box(L,t,W,L/2,e1-t/2,W/2,MAT.slab,"slabs",1);
+  ys.forEach((z,j)=>{if(m.wX(j))for(let i=0;i<nbx;i++)box(sx-cw,wh,wt,xs[i]+sx/2,e0+wh/2,z,MAT.wall,"walls",1)});
+  xs.forEach((x,i)=>{if(m.wY(i))for(let j=0;j<nby;j++)box(wt,wh,sy-cd,x,e0+wh/2,ys[j]+sy/2,MAT.wall,"walls",1)});
+ }
+ xs.forEach(x=>ys.forEach(z=>box(fl,fdp,fl,x,-fdp/2,z,MAT.foot,"foot",1)));
+ /* grid lines and labels */
+ xs.forEach((x,i)=>{line([x,0.02,-1],[x,0.02,W+1],MAT.grid,"grid");label(String.fromCharCode(65+i%26),x,0.5,W+1.8,ls,"grid","#17608f")});
+ ys.forEach((z,j)=>{line([-1,0.02,z],[L+1,0.02,z],MAT.grid,"grid");label(String(j+1),L+1.8,0.5,z,ls,"grid","#17608f")});
+ /* dimensions and levels */
+ const off=2.6;
+ line([0,0,-off],[L,0,-off],MAT.dim,"dims");label(f(L)+" m",L/2,0.4,-off-ls*0.6,ls,"dims","#9c3f17");
+ line([-off,0,0],[-off,0,W],MAT.dim,"dims");label(f(W)+" m",-off-ls*0.6,0.4,W/2,ls,"dims","#9c3f17");
+ for(let i=0;i<nbx;i++)label(f(sx),xs[i]+sx/2,0.4,-off+1.1,ls*0.7,"dims");
+ for(let j=0;j<nby;j++)label(f(sy),-off+1.1,0.4,ys[j]+sy/2,ls*0.7,"dims");
+ line([-off,0,-off],[-off,m.H,-off],MAT.dim,"dims");
+ for(let k=0;k<=ns;k++){line([-off,k*hs,-off],[-off+0.8,k*hs,-off],MAT.dim,"dims");
+  label((k==0?"Ground":k==ns?"Roof":"Level "+k)+" +"+f(k*hs)+" m",-off-ls*2.2,k*hs,-off,ls*0.8,"dims","#9c3f17")}
+ applyVis();resize();
+ if(!m._fit){fitCam();m._fit=1}
+}
+
+/* ---------- Tabs ---------- */
+const TABS=[...document.querySelectorAll("[role=tab]")];
+function show(t){TABS.forEach(b=>{const on=b.dataset.t===t;b.setAttribute("aria-selected",on);$("#p-"+b.dataset.t).hidden=!on});if(t==="model")setTimeout(resize,0)}
+TABS.forEach(b=>b.onclick=()=>show(b.dataset.t));
+
+/* ---------- Analysis ---------- */
+const tbl=(h,rows,cls)=>'<div class="tw"><table><thead><tr>'+h.map(x=>"<th>"+x+"</th>").join("")+"</tr></thead><tbody>"+rows.map(r=>"<tr"+(r.cls?' class="'+r.cls+'"':"")+">"+(r.c||r).map(x=>"<td>"+x+"</td>").join("")+"</tr>").join("")+"</tbody></table></div>";
+const FORM=[
+ "Effective length L = bays X × spacing X; width W = bays Y × spacing Y.",
+ "Slab volume per level = L × W × slab thickness.",
+ "Beam volume per level = beam width × (beam depth − slab thickness) × total beam length, where total beam length = (nY + 1) × L + (nX + 1) × W, measured grid to grid. The slab part of the overall depth is counted under slabs.",
+ "Column volume = column width × column depth × (storey height − slab thickness) × column count × storeys.",
+ "Footing volume = footing size² × footing thickness × column count.",
+ "Wall net area per storey = total wall length × wall height × (1 − opening %). Wall volume = net area × thickness.",
+ "Dead load of a storey = slab + beams + columns + walls + (floor finish or roofing) where each concrete self weight = volume × concrete unit weight, and walls = net area × wall load. Live load = area × floor or roof load.",
+ "Column tributary area = (half-bay or full-bay in X) × (half-bay or full-bay in Y). Edge columns use half-bays, interior grid lines use full bays.",
+ "Column axial service load = Σ over storeys of [(slab self weight + finish or roofing + live) × tributary area + beam self weight per m × tributary beam length + wall line load × tributary wall length + column self weight].",
+ "Beam line load w = area load × tributary width + beam self weight + wall line load (floor levels only, wall of the storey above). Simply supported estimate: M = w L² / 8, V = w L / 2. This ignores continuity, two-way slab action and frame behavior.",
+ "Footing service pressure = (column load + footing self weight) / footing size². Column average stress = load / (column width × column depth).",
+ "Rebar weight = concrete volume × editable kg/m³ factor. Steel volume = weight × 9.81 / 1000 / steel unit weight."
+];
+function renderAnalysis(m){
+ const {v,q}=m,A=m.L*m.W;
+ let h='<div class="panel"><strong>Simplified gravity-load takeoff.</strong> Unfactored service loads from the entered geometry and example loads. This is an educational estimate, not a structural analysis or code-compliant design. No wind, seismic, lateral, foundation or serviceability check is performed.</div>';
+ h+="<h2>1. Areas and wall quantities</h2>"+tbl(["Item","Value","Unit"],[
+  ["Footprint area (L × W)",f(A),"m²"],["Floor area per elevated level",f(A),"m²"],["Total floor area ("+v.ns+" storeys)",f(A*v.ns),"m²"],["Roof area (no overhang)",f(A),"m²"],
+  ["Wall length per storey (exterior "+f(m.perim)+" m + interior "+f(m.wallLen-m.perim)+" m)",f(m.wallLen),"m"],
+  ["Wall gross area, all storeys",f(q.wallGross),"m²"],["Wall net area after openings",f(q.wallNet),"m²"],["Wall volume (net)",f(q.wallVol),"m³"]]);
+ h+="<h2>2. Concrete and steel quantities</h2>"+tbl(["Element","Concrete (m³)","Rebar (kg, factor-based)"],[
+  ["Slabs",f(q.vs),f(q.rebar.s,0)],["Beams (stem below slab)",f(q.vb),f(q.rebar.b,0)],["Columns ("+m.nc+" per storey)",f(q.vc),f(q.rebar.c,0)],["Conceptual footings ("+m.nc+")",f(q.vf),f(q.rebar.f,0)],
+  {cls:"tot",c:["Total",f(q.vt),f(q.rebarT,0)]}])+'<p class="hint">Steel volume implied by the rebar factors: '+f(q.steelVol,3)+" m³. Rebar factors are editable example values, not designed quantities.</p>";
+ h+="<h2>3. Dead and live load by storey (kN, service)</h2>"+tbl(["Storey","Slab","Beams","Columns","Walls","Finish / roofing","Dead total","Live","Dead + live"],
+  m.st.map(r=>["Storey "+r.k+(r.roof?" (roof)":""),f(r.slab),f(r.beams),f(r.cols),f(r.walls),f(r.fin),f(r.dead),f(r.live),f(r.dead+r.live)]).concat([
+  {cls:"tot",c:["Superstructure total","","","","","",f(m.D),f(m.Lv),f(m.D+m.Lv)]},
+  ["Conceptual footing self weight","","","","","",f(m.fsw),"",f(m.fsw)],
+  {cls:"tot",c:["Total building gravity load","","","","","",f(m.D+m.fsw),f(m.Lv),f(m.D+m.fsw+m.Lv)]}]))+
+  '<p class="hint">Loads are tabulated per storey: members and walls of that storey plus the slab at its top. Average gravity load: '+f((m.D+m.fsw+m.Lv)/(A*v.ns))+" kPa per m² of total floor area. Ground slab on grade is excluded.</p>";
+ h+="<h2>4. Tributary column loads (service, at base)</h2>";
+ const names=["Interior columns","Edge columns","Corner columns"],rows=[];
+ [0,1,2].forEach(tp=>{const c=m.cols.filter(x=>x.type===tp);if(!c.length)return;const mx=c.reduce((a,b)=>b.P>a.P?b:a);
+  const P=mx.P,pr=(P+m.fsw/m.nc)/(v.fl*v.fl),sg=P*1000/(v.cw*v.cd);
+  rows.push([names[tp],c.length,f(mx.A),f(mx.D),f(mx.L),f(P),f(pr,1),f(sg,2),f(sg/v.fc*100,1)+"%"])});
+ h+=tbl(["Group","Count","Trib. area (m²)","Dead (kN)","Live (kN)","Total (kN)","Footing pressure (kPa)","Avg column stress (MPa)","Stress as % of f'c"],rows)+
+  '<p class="hint">Footing pressure is shown for comparison with an allowable bearing value from a geotechnical report, which is <strong>not provided</strong>, so no adequacy conclusion is drawn. Column stress is average axial service stress only. Neither number is a design check.</p>';
+ const diff=Math.abs(m.sumP-(m.D+m.Lv))/(m.D+m.Lv)*100;
+ h+='<p class="hint">Arithmetic consistency: sum of column tributary loads = '+f(m.sumP)+" kN versus storey takeoff = "+f(m.D+m.Lv)+" kN (difference "+f(diff,3)+"%). This confirms the load distribution adds up. It does not validate the structure.</p>";
+ h+="<h2>5. Simply supported beam estimates (educational)</h2>"+tbl(["Beam","Level","Span (m)","Trib. width (m)","Dead (kN/m)","Live (kN/m)","Total w (kN/m)","M = wL²/8 (kN·m)","V = wL/2 (kN)"],
+  m.beams.map(b=>[b.nm,b.lv,f(b.span),f(b.trib),f(b.dd),f(b.ll),f(b.w),f(b.M),f(b.V)]))+
+  '<p class="hint">Moments assume a single simply supported span with uniform load. Real beams in a continuous frame behave differently, and two-way slab load paths differ from this one-way tributary split. No reinforcement design or capacity comparison is made.</p>';
+ h+="<h2>6. Calculation steps and formulas</h2><ol>"+FORM.map(s=>"<li>"+esc(s)+"</li>").join("")+"</ol>";
+ $("#analysis").innerHTML=h;
+}
+
+/* ---------- Cost estimate ---------- */
+const DEFR={conc:[9500,2500],form:[450,350],rebar:[75,20],mas:[1100,450],fin:[1400,400],roof:[850,250]};
+let RATES={},OVR={},ROWS=[];
+function renderCost(m){
+ const {q,v}=m;ROWS=[
+  ["conc_s","Concrete: slabs","m³",q.vs,"conc"],["conc_b","Concrete: beams","m³",q.vb,"conc"],["conc_c","Concrete: columns","m³",q.vc,"conc"],["conc_f","Concrete: footings","m³",q.vf,"conc"],
+  ["form_s","Formwork: slab soffits","m²",q.fs,"form"],["form_b","Formwork: beams (soffit + sides)","m²",q.fb,"form"],["form_c","Formwork: columns","m²",q.fc,"form"],["form_f","Formwork: footing sides","m²",q.ff,"form"],
+  ["rb_s","Reinforcing steel: slabs (factor × volume)","kg",q.rebar.s,"rebar"],["rb_b","Reinforcing steel: beams (factor × volume)","kg",q.rebar.b,"rebar"],["rb_c","Reinforcing steel: columns (factor × volume)","kg",q.rebar.c,"rebar"],["rb_f","Reinforcing steel: footings (factor × volume)","kg",q.rebar.f,"rebar"],
+  ["mas","Masonry / wall material (net area)","m²",q.wallNet,"mas"],["fin","Floor finishes","m²",q.fin,"fin"],["roof","Roofing","m²",q.roof,"roof"]];
+ ROWS.forEach(r=>{if(!RATES[r[0]])RATES[r[0]]={m:DEFR[r[4]][0],l:DEFR[r[4]][1]}});
+ const body=ROWS.map(r=>{const k=r[0];return"<tr><td>"+r[1]+"</td><td><input type=\"number\" step=\"any\" min=\"0\" id=\"q_"+k+"\" data-k=\""+k+"\" data-f=\"q\" value=\""+(+r[3].toFixed(3))+"\" aria-label=\"Quantity, "+esc(r[1])+"\"></td><td>"+r[2]+"</td>"+
+  "<td><input type=\"number\" step=\"any\" min=\"0\" id=\"m_"+k+"\" data-k=\""+k+"\" data-f=\"m\" value=\""+RATES[k].m+"\" aria-label=\"Material unit rate, "+esc(r[1])+"\"></td>"+
+  "<td><input type=\"number\" step=\"any\" min=\"0\" id=\"l_"+k+"\" data-k=\""+k+"\" data-f=\"l\" value=\""+RATES[k].l+"\" aria-label=\"Labor unit rate, "+esc(r[1])+"\"></td>"+
+  "<td id=\"tm_"+k+"\"></td><td id=\"tl_"+k+"\"></td><td id=\"tt_"+k+"\"></td></tr>"}).join("");
+ $("#cost").innerHTML='<div class="panel"><strong>Illustrative only.</strong> The unit rates below are placeholder example numbers, not current market prices for any location. Replace them with quotations or a verified price source. Quantities come from the model and can be edited. Editing building inputs resets quantity edits.</div>'+
+  '<p id="costmsg" class="err" role="alert"></p><div class="tb noprint"><button class="b" type="button" id="resetQ">Reset quantities to model values</button><button class="b" type="button" id="resetR">Reset rates to example values</button></div>'+
+  '<div class="tw"><table><thead><tr><th>Item</th><th>Quantity</th><th>Unit</th><th>Material rate / unit</th><th>Labor rate / unit</th><th>Material total</th><th>Labor total</th><th>Item total</th></tr></thead><tbody>'+body+"</tbody></table></div>"+
+  '<h3>Summary</h3><div class="tw"><table id="sumt"></table></div><p class="hint">Waste allowance applies to material cost only. Contingency applies to direct cost plus waste. Percentages are set under Building Inputs. Currency label: '+esc(v.cur)+".</p>";
+ $("#cost").querySelectorAll("input").forEach(i=>i.addEventListener("input",onCostInput));
+ $("#resetQ").onclick=()=>{OVR={};renderCost(M)};$("#resetR").onclick=()=>{RATES={};renderCost(M)};
+ totals();
+}
+function onCostInput(e){
+ const i=e.target,k=i.dataset.k,n=Number(i.value);
+ if(i.value.trim()===""||!isFinite(n)||n<0){i.setAttribute("aria-invalid","true");$("#costmsg").textContent="Quantities and rates must be numbers of zero or more. The last valid value is still in use.";return}
+ i.setAttribute("aria-invalid","false");$("#costmsg").textContent="";
+ if(i.dataset.f==="q")OVR[k]=n;else RATES[k][i.dataset.f]=n;
+ totals();
+}
+function calcTotals(){
+ const v=M.v;let tm=0,tl=0;const rows=ROWS.map(r=>{const k=r[0],qty=OVR[k]!==undefined?OVR[k]:r[3],m=qty*RATES[k].m,l=qty*RATES[k].l;tm+=m;tl+=l;return{r,qty,m,l}});
+ const direct=tm+tl,waste=tm*v.waste/100,cont=(direct+waste)*v.cont/100;
+ return{rows,tm,tl,direct,waste,cont,grand:direct+waste+cont};
+}
+function totals(){
+ const T=calcTotals(),c=M.v.cur;
+ T.rows.forEach(x=>{const k=x.r[0];$("#tm_"+k).textContent=f(x.m);$("#tl_"+k).textContent=f(x.l);$("#tt_"+k).textContent=f(x.m+x.l)});
+ $("#sumt").innerHTML="<tbody>"+[["Material subtotal",T.tm],["Labor subtotal",T.tl],["Direct cost subtotal",T.direct],["Waste allowance ("+f(M.v.waste,1)+"% of material)",T.waste],["Contingency ("+f(M.v.cont,1)+"%)",T.cont]].map(a=>"<tr><td>"+a[0]+"</td><td>"+esc(c)+" "+f(a[1])+"</td></tr>").join("")+'<tr class="tot"><td>Grand total (illustrative)</td><td>'+esc(c)+" "+f(T.grand)+"</td></tr></tbody>";
+}
+function exportCsv(){
+ if(!M)return;const T=calcTotals(),c=M.v.cur,q=s=>'"'+String(s).replace(/"/g,'""')+'"';
+ const out=[["Conceptual estimate. Illustrative rates only. Educational use only. Not construction documents, not a code check, not a substitute for a licensed structural engineer."],
+  [],["Item","Quantity","Unit","Material rate ("+c+")","Labor rate ("+c+")","Material total ("+c+")","Labor total ("+c+")","Item total ("+c+")"]];
+ T.rows.forEach(x=>out.push([x.r[1],+x.qty.toFixed(3),x.r[2],RATES[x.r[0]].m,RATES[x.r[0]].l,+x.m.toFixed(2),+x.l.toFixed(2),+(x.m+x.l).toFixed(2)]));
+ out.push([],["Material subtotal","","","","","","",+T.tm.toFixed(2)],["Labor subtotal","","","","","","",+T.tl.toFixed(2)],["Direct cost subtotal","","","","","","",+T.direct.toFixed(2)],
+  ["Waste allowance ("+M.v.waste+"% of material)","","","","","","",+T.waste.toFixed(2)],["Contingency ("+M.v.cont+"%)","","","","","","",+T.cont.toFixed(2)],["Grand total ("+c+")","","","","","","",+T.grand.toFixed(2)]);
+ const csv="\ufeff"+out.map(r=>r.map(q).join(",")).join("\r\n");
+ const a=document.createElement("a");a.href=URL.createObjectURL(new Blob([csv],{type:"text/csv;charset=utf-8"}));a.download="conceptual-estimate.csv";document.body.appendChild(a);a.click();setTimeout(()=>{URL.revokeObjectURL(a.href);a.remove()},500);
+}
+
+/* ---------- Assumptions ---------- */
+function renderAssump(m){
+ const v=m.v;
+ const rows=FIELDS.filter(x=>x[0]!=="iw"&&x[0]!=="cur").map(x=>[x[1],f(v[x[0]],v[x[0]]%1?2:0),x[2]]);
+ rows.push(["Interior walls",IW.find(o=>o[0]===v.iw)[1],""],["Currency label",esc(v.cur),""]);
+ $("#assump").innerHTML='<div class="panel"><strong>Conceptual and educational use only.</strong> This page is not a set of construction documents, not a code-compliance check and not a substitute for the design and review of a licensed structural engineer. No pass, safe or adequate result is produced anywhere in this tool.</div>'+
+ "<h2>Inputs currently in use (all example assumptions)</h2>"+tbl(["Input","Value","Unit"],rows)+
+ "<h2>Formulas used</h2><ol>"+FORM.map(s=>"<li>"+esc(s)+"</li>").join("")+"</ol>"+
+ "<h2>Modeling simplifications</h2><ul><li>Regular rectangular grid, uniform bays, all storeys identical.</li><li>Beams span grid to grid. The slab thickness is counted as slab, and only the stem below the slab is counted as beam.</li><li>Columns run from slab top to the underside of the slab above. Concrete overlap at joints is ignored.</li><li>Pad footings are plain blocks at ground level with their top at level 0. Footing depth, reinforcement and soil interaction are not modeled.</li><li>Ground floor is treated as slab on grade and left out of the structural takeoff. Its finish is included in the estimate.</li><li>Walls are non-structural. Interior walls follow the selected grid lines. Openings are a single percentage deduction, not drawn openings.</li><li>Loads are unfactored service values. No load factors or combinations are applied because no design code was selected.</li><li>Formwork areas are contact-area approximations. Rebar quantities are factor × volume, not bar schedules.</li></ul>"+
+ "<h2>Project information that is missing and not assumed</h2><ul><li>Site location and conditions, topography and drainage</li><li>Geotechnical data: soil type, allowable bearing capacity, groundwater, settlement criteria</li><li>Applicable building code and edition, occupancy and importance category</li><li>Wind criteria and seismic criteria (no wind or seismic demand is calculated here)</li><li>Architectural layout: actual openings, partitions, stairs, cantilevers, roof geometry</li><li>Verified material properties: tested concrete strength, rebar grade and certificates</li><li>Verified local unit rates, quantities from construction drawings, and productivity data</li><li>Member design checks, connection details, load combinations and serviceability limits</li></ul>";
+}
+
+/* ---------- Update loop ---------- */
+function setLinked(id){
+ const g=s=>Number($("#"+s).value),set=(s,x)=>{$("#"+s).value=+x.toFixed(4)};
+ if(id==="len"||id==="nbx"){if(g("len")>0&&g("nbx")>0)set("sx",g("len")/g("nbx"))}
+ else if(id==="sx"){if(g("sx")>0&&g("nbx")>0)set("len",g("sx")*g("nbx"))}
+ if(id==="wid"||id==="nby"){if(g("wid")>0&&g("nby")>0)set("sy",g("wid")/g("nby"))}
+ else if(id==="sy"){if(g("sy")>0&&g("nby")>0)set("wid",g("sy")*g("nby"))}
+}
+function update(){
+ const r=readInputs(),box=$("#errs");
+ if(r.list.length){box.innerHTML="<strong>Inputs need attention. The model, analysis and estimate keep the last valid values.</strong><ul>"+r.list.map(x=>"<li>"+esc(x)+"</li>").join("")+"</ul>";return}
+ box.innerHTML="";
+ const keep=M&&M._fit;M=calc(r.v);if(keep)M._fit=1;OVR={};
+ build3D(M);renderAnalysis(M);renderCost(M);renderAssump(M);
+}
+$("#form").addEventListener("input",e=>{if(e.target.id)setLinked(e.target.id);update()});
+$("#btnPrint").onclick=()=>window.print();
+$("#btnCsv").onclick=exportCsv;
+init3D();update();
+</script>
+</body>
+</html>
