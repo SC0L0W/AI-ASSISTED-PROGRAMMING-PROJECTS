@@ -1,0 +1,24 @@
+[
+  {
+    "name": "2-STOREY RESIDENTIAL",
+    "owner": "TAYLOR",
+    "address": "CAVITE",
+    "client": "TAYLOR",
+    "job_number": "TAYLOR-123",
+    "payment_date": "2026-11-5",
+    "engineer": "Engineer A",
+    "draftsman": "Draftsman B",
+    "submission_date": "2026-11-30"
+  },
+  {
+    "name": "BUNGALOW HOUSE",
+    "owner": "DIANNE",
+    "address": "LAGUNA",
+    "client": "DIANNE",
+    "job_number": "DIANNE-123",
+    "payment_date": "",
+    "engineer": "Engineer A",
+    "draftsman": "Draftsman B",
+    "submission_date": ""
+  }
+]
