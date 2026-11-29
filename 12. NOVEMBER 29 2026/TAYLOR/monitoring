@@ -1,0 +1,309 @@
+#!/usr/bin/env python3
+"""
+Project Monitoring Tracker
+--------------------------
+Run:  python project_monitor.py
+Data is saved automatically to projects.json next to this script.
+
+A project counts as ACTIVE (adds to workload) until a Date of Submission is
+entered. Staff with zero active projects show as FREE in the tracker.
+"""
+
+import json
+import os
+import tkinter as tk
+from datetime import datetime
+from tkinter import ttk, messagebox
+
+# ---- Edit these lists to add or rename staff -------------------------------
+ENGINEERS = ["Engineer A", "Engineer B"]
+DRAFTSMEN = ["Draftsman A", "Draftsman B"]
+# ---------------------------------------------------------------------------
+
+DATA_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "projects.json")
+CLIENTS_FILE = os.path.join(os.path.dirname(os.path.abspath(__file__)), "clients.json")
+DATE_FMT = "%Y-%m-%d"
+
+FIELDS = [
+    # (key, label, section)
+    ("name", "Project name", "Project details"),
+    ("owner", "Project owner", "Project details"),
+    ("address", "Project address", "Project details"),
+    ("client", "Client", "Project details"),
+    ("job_number", "Job number", "Accounting"),
+    ("payment_date", "Date of payment (YYYY-MM-DD)", "Accounting"),
+    ("engineer", "Engineer assigned", "Engineering"),
+    ("draftsman", "Draftsman assigned", "Engineering"),
+    ("submission_date", "Date of submission (YYYY-MM-DD)", "Engineering"),
+]
+DATE_KEYS = {"payment_date", "submission_date"}
+REQUIRED = {"name", "job_number"}
+
+GREEN = "#1b7f3b"
+RED = "#b3261e"
+
+
+def load_projects():
+    try:
+        with open(DATA_FILE, "r", encoding="utf-8") as f:
+            return json.load(f)
+    except (FileNotFoundError, json.JSONDecodeError):
+        return []
+
+
+def save_projects(projects):
+    with open(DATA_FILE, "w", encoding="utf-8") as f:
+        json.dump(projects, f, indent=2)
+
+
+def load_clients(projects):
+    """Saved clients plus any client already used in an existing project."""
+    try:
+        with open(CLIENTS_FILE, "r", encoding="utf-8") as f:
+            clients = json.load(f)
+    except (FileNotFoundError, json.JSONDecodeError):
+        clients = []
+    for p in projects:
+        if p.get("client"):
+            clients.append(p["client"])
+    return clean_clients(clients)
+
+
+def clean_clients(clients):
+    """Remove blanks and case-insensitive duplicates, then sort A-Z."""
+    seen = {}
+    for c in clients:
+        c = c.strip()
+        if c and c.lower() not in seen:
+            seen[c.lower()] = c
+    return sorted(seen.values(), key=str.lower)
+
+
+def save_clients(clients):
+    with open(CLIENTS_FILE, "w", encoding="utf-8") as f:
+        json.dump(clients, f, indent=2)
+
+
+def valid_date(text):
+    if not text:
+        return True
+    try:
+        datetime.strptime(text, DATE_FMT)
+        return True
+    except ValueError:
+        return False
+
+
+class App(tk.Tk):
+    def __init__(self):
+        super().__init__()
+        self.title("Project Monitoring")
+        self.geometry("1100x720")
+        self.minsize(900, 600)
+
+        self.projects = load_projects()
+        self.clients = load_clients(self.projects)
+        self.client_box = None
+        self.vars = {key: tk.StringVar() for key, _, _ in FIELDS}
+        self.selected_index = None
+
+        self.build_tracker()
+        self.build_form()
+        self.build_table()
+        self.refresh()
+
+    # ------------------------------------------------------------------ UI
+    def build_tracker(self):
+        frame = ttk.LabelFrame(self, text="Availability tracker (active projects)")
+        frame.pack(fill="x", padx=10, pady=(10, 4))
+        self.tracker_frame = frame
+
+    def build_form(self):
+        outer = ttk.Frame(self)
+        outer.pack(fill="x", padx=10, pady=4)
+
+        sections = {}
+        for key, label, section in FIELDS:
+            sections.setdefault(section, []).append((key, label))
+
+        for col, (section, items) in enumerate(sections.items()):
+            box = ttk.LabelFrame(outer, text=section)
+            box.grid(row=0, column=col, sticky="nsew", padx=4, pady=2)
+            outer.columnconfigure(col, weight=1)
+            box.columnconfigure(1, weight=1)
+            for r, (key, label) in enumerate(items):
+                ttk.Label(box, text=label).grid(row=r, column=0, sticky="w", padx=6, pady=3)
+                if key == "client":
+                    # Editable drop-down: pick a saved client or type a new one
+                    w = ttk.Combobox(box, textvariable=self.vars[key],
+                                     values=self.clients)
+                    self.client_box = w
+                elif key == "engineer":
+                    w = ttk.Combobox(box, textvariable=self.vars[key],
+                                     values=ENGINEERS, state="readonly")
+                elif key == "draftsman":
+                    w = ttk.Combobox(box, textvariable=self.vars[key],
+                                     values=DRAFTSMEN, state="readonly")
+                else:
+                    w = ttk.Entry(box, textvariable=self.vars[key])
+                w.grid(row=r, column=1, sticky="ew", padx=6, pady=3)
+
+        buttons = ttk.Frame(self)
+        buttons.pack(fill="x", padx=10, pady=4)
+        ttk.Button(buttons, text="Add project", command=self.add).pack(side="left", padx=4)
+        ttk.Button(buttons, text="Update selected", command=self.update_selected).pack(side="left", padx=4)
+        ttk.Button(buttons, text="Delete selected", command=self.delete_selected).pack(side="left", padx=4)
+        ttk.Button(buttons, text="Clear form", command=self.clear_form).pack(side="left", padx=4)
+
+    def build_table(self):
+        frame = ttk.Frame(self)
+        frame.pack(fill="both", expand=True, padx=10, pady=(4, 10))
+
+        cols = [k for k, _, _ in FIELDS] + ["status"]
+        self.tree = ttk.Treeview(frame, columns=cols, show="headings", selectmode="browse")
+        headings = {
+            "name": "Project", "owner": "Owner", "address": "Address", "client": "Client",
+            "job_number": "Job #", "payment_date": "Paid on", "engineer": "Engineer",
+            "draftsman": "Draftsman", "submission_date": "Submitted", "status": "Status",
+        }
+        widths = {"name": 150, "owner": 110, "address": 160, "client": 110, "job_number": 80,
+                  "payment_date": 90, "engineer": 100, "draftsman": 100,
+                  "submission_date": 90, "status": 80}
+        for c in cols:
+            self.tree.heading(c, text=headings[c])
+            self.tree.column(c, width=widths[c], anchor="w")
+
+        sb = ttk.Scrollbar(frame, orient="vertical", command=self.tree.yview)
+        self.tree.configure(yscrollcommand=sb.set)
+        self.tree.pack(side="left", fill="both", expand=True)
+        sb.pack(side="right", fill="y")
+        self.tree.bind("<<TreeviewSelect>>", self.on_select)
+
+    # ------------------------------------------------------------- Logic
+    @staticmethod
+    def is_active(project):
+        return not project.get("submission_date")
+
+    def workload(self):
+        counts = {name: 0 for name in ENGINEERS + DRAFTSMEN}
+        for p in self.projects:
+            if not self.is_active(p):
+                continue
+            for who in (p.get("engineer"), p.get("draftsman")):
+                if who in counts:
+                    counts[who] += 1
+        return counts
+
+    def refresh_tracker(self):
+        for child in self.tracker_frame.winfo_children():
+            child.destroy()
+        counts = self.workload()
+        col = 0
+        for group, names in (("Engineers", ENGINEERS), ("Draftsmen", DRAFTSMEN)):
+            ttk.Label(self.tracker_frame, text=group + ":",
+                      font=("TkDefaultFont", 10, "bold")).grid(row=0, column=col, padx=(10, 4), pady=6)
+            col += 1
+            for name in names:
+                n = counts[name]
+                free = n == 0
+                text = f"{name}: FREE" if free else f"{name}: {n} active"
+                tk.Label(self.tracker_frame, text=text, fg="white",
+                         bg=GREEN if free else RED, padx=8, pady=2).grid(row=0, column=col, padx=4, pady=6)
+                col += 1
+
+    def refresh_table(self):
+        self.tree.delete(*self.tree.get_children())
+        for i, p in enumerate(self.projects):
+            status = "Active" if self.is_active(p) else "Submitted"
+            values = [p.get(k, "") for k, _, _ in FIELDS] + [status]
+            self.tree.insert("", "end", iid=str(i), values=values)
+
+    def refresh(self):
+        self.refresh_tracker()
+        self.refresh_table()
+
+    def read_form(self):
+        data = {k: v.get().strip() for k, v in self.vars.items()}
+        for key in REQUIRED:
+            if not data[key]:
+                label = next(l for k, l, _ in FIELDS if k == key)
+                messagebox.showwarning("Missing information", f"Please enter: {label}")
+                return None
+        for key in DATE_KEYS:
+            if not valid_date(data[key]):
+                messagebox.showwarning("Invalid date", f"Use the format YYYY-MM-DD (e.g. 2026-11-29).")
+                return None
+        return data
+
+    def register_client(self, name):
+        """Save a new client so it appears in the drop-down from now on."""
+        name = name.strip()
+        if not name:
+            return
+        updated = clean_clients(self.clients + [name])
+        if updated != self.clients:
+            self.clients = updated
+            save_clients(self.clients)
+            self.client_box["values"] = self.clients
+
+    def add(self):
+        data = self.read_form()
+        if data is None:
+            return
+        if any(p["job_number"] == data["job_number"] for p in self.projects):
+            messagebox.showwarning("Duplicate job number",
+                                   f"Job number {data['job_number']} already exists.")
+            return
+        self.projects.append(data)
+        save_projects(self.projects)
+        self.register_client(data["client"])
+        self.clear_form()
+        self.refresh()
+
+    def update_selected(self):
+        if self.selected_index is None:
+            messagebox.showinfo("Nothing selected", "Select a project in the table first.")
+            return
+        data = self.read_form()
+        if data is None:
+            return
+        for i, p in enumerate(self.projects):
+            if i != self.selected_index and p["job_number"] == data["job_number"]:
+                messagebox.showwarning("Duplicate job number",
+                                       f"Job number {data['job_number']} already exists.")
+                return
+        self.projects[self.selected_index] = data
+        save_projects(self.projects)
+        self.register_client(data["client"])
+        self.clear_form()
+        self.refresh()
+
+    def delete_selected(self):
+        if self.selected_index is None:
+            messagebox.showinfo("Nothing selected", "Select a project in the table first.")
+            return
+        name = self.projects[self.selected_index].get("name", "this project")
+        if messagebox.askyesno("Delete project", f"Delete '{name}'? This cannot be undone."):
+            del self.projects[self.selected_index]
+            save_projects(self.projects)
+            self.clear_form()
+            self.refresh()
+
+    def clear_form(self):
+        for v in self.vars.values():
+            v.set("")
+        self.selected_index = None
+        self.tree.selection_remove(self.tree.selection())
+
+    def on_select(self, _event):
+        sel = self.tree.selection()
+        if not sel:
+            return
+        self.selected_index = int(sel[0])
+        project = self.projects[self.selected_index]
+        for key, var in self.vars.items():
+            var.set(project.get(key, ""))
+
+
+if __name__ == "__main__":
+    App().mainloop()
