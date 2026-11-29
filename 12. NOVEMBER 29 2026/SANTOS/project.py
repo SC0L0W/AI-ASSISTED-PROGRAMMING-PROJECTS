@@ -596,4 +596,4 @@ class HoweTrussApp:
 if __name__ == "__main__":
     root = tk.Tk()
     app = HoweTrussApp(root)
-    root.mainloop() 
+    root.mainloop()  
