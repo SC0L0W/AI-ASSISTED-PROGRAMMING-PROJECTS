@@ -1,0 +1,852 @@
+#!/usr/bin/env python3
+# -*- coding: utf-8 -*-
+"""
+BEAM MODELER & SCHEDULE GENERATOR  (NSCP 2015 / ACI 318-14 basis)
+==================================================================
+Single-file tool. For each beam you enter:
+    name, depth, width, top bars, bottom bars, web bars, no. of legs/ties
+The program then
+    * computes the confinement (support) tie spacing automatically
+      per NSCP 2015 Sec. 418.6.4 (Special Moment Frame beams)
+    * checks the section (geometry, bar fit, As,min, rho,max, etc.)
+    * adds the beam to a BEAM SCHEDULE table (console + drawing sheet)
+
+Run:  python beam_modeler_nscp2015.py        -> opens the window (GUI)
+      python beam_modeler_nscp2015.py --cli  -> old terminal version
+Requires: Python 3.8+ (tkinter is included with the normal Windows/Mac installer).
+Optional: matplotlib (for the drawn beam schedule).
+    pip install matplotlib
+
+NSCP 2015 provisions used (Chapter 4, Section 418 - SMF beams)
+--------------------------------------------------------------
+418.6.2.1  Geometry:  bw >= 0.3h  and  bw >= 250 mm
+418.6.3.1  Min. 2 continuous bars top & bottom; As,min per 409.6.1.2;
+           rho <= 0.025
+418.6.3.2  Mn+ at joint face >= 1/2 Mn-  (checked here using As: As+ >= 0.5As-)
+418.6.4.1  Hoops over length 2h from the face of the support
+418.6.4.4  First hoop <= 50 mm from face of support.  Hoop spacing <=
+              d/4,  6 x (smallest primary flexural bar dia),  150 mm
+418.6.4.3  Lateral support of longitudinal bars (25.7.2.3: corner & alternate
+              bars supported, no bar > 150 mm clear from a supported bar)
+418.6.4.6  Where hoops are not required, stirrups w/ seismic hooks at <= d/2
+425.2.1    Min. clear bar spacing = max(25 mm, db, 4/3 dagg)
+425.6.1.3  Bundled bars max 4 per bundle (this tool uses pairs)
+
+NOTE: This is a design aid.  Always verify results with the Code and the
+engineer of record.  Units: mm, MPa, kN-m.
+"""
+
+import math
+import sys
+
+try:
+    import matplotlib
+    import matplotlib.pyplot as plt
+    from matplotlib.figure import Figure
+    from matplotlib.patches import Rectangle, Circle, FancyBboxPatch
+    HAS_MPL = True
+except Exception:  # matplotlib is optional
+    HAS_MPL = False
+
+PHI_FLEX = 0.90          # NSCP 421.2 tension-controlled
+PRINT_WIDTH = 118
+
+
+# ----------------------------------------------------------------------
+#  INPUT HELPERS
+# ----------------------------------------------------------------------
+def ask_str(prompt, default=None):
+    while True:
+        s = input(f"{prompt}" + (f" [{default}]" if default is not None else "") + ": ").strip()
+        if s:
+            return s
+        if default is not None:
+            return str(default)
+
+
+def ask_float(prompt, default=None, minimum=0.0):
+    while True:
+        s = input(f"{prompt}" + (f" [{default}]" if default is not None else "") + ": ").strip()
+        if not s and default is not None:
+            return float(default)
+        try:
+            v = float(s)
+            if v > minimum or (v == minimum and minimum == 0 and False):
+                return v
+            print(f"  ! Value must be greater than {minimum}.")
+        except ValueError:
+            print("  ! Please enter a number.")
+
+
+def ask_int(prompt, default=None, minimum=0):
+    while True:
+        s = input(f"{prompt}" + (f" [{default}]" if default is not None else "") + ": ").strip()
+        if not s and default is not None:
+            return int(default)
+        try:
+            v = int(s)
+            if v >= minimum:
+                return v
+            print(f"  ! Value must be >= {minimum}.")
+        except ValueError:
+            print("  ! Please enter a whole number.")
+
+
+def ask_yes(prompt, default="n"):
+    s = input(f"{prompt} (y/n) [{default}]: ").strip().lower() or default
+    return s.startswith("y")
+
+
+# ----------------------------------------------------------------------
+#  CORE ENGINEERING
+# ----------------------------------------------------------------------
+def bar_area(db):
+    return math.pi * db ** 2 / 4.0
+
+
+def floor_to(x, step=5):
+    return int(math.floor(x / step) * step)
+
+
+def min_clear_spacing(db, dagg):
+    return max(25.0, db, 4.0 / 3.0 * dagg)          # NSCP 425.2.1
+
+
+def layer_capacity(b, cover, dtie, db, dagg, bundle_size=1):
+    """Max number of bars (or bundles) that fit in a single layer."""
+    width_avail = b - 2 * (cover + dtie)
+    unit_w = db  # a bundle of 2 stacked vertically has same plan width as a bar
+    smin = min_clear_spacing(db, dagg)
+    return max(int(math.floor((width_avail - unit_w) / (smin + unit_w))) + 1, 0)
+
+
+def layout_bars(n, b, h, cover, dtie, db, dagg, top=True, bundled=False):
+    """
+    Returns (list of (x,y) bar centres measured from the lower-left corner of
+    the section, number of layers, fits_flag, description).
+    Single layer if it fits; otherwise second layer (or bundles if requested).
+    """
+    pts = []
+    cap = layer_capacity(b, cover, dtie, db, dagg)
+    x0 = cover + dtie + db / 2.0
+    x1 = b - x0
+    y_edge = (h - x0) if top else x0
+    sign = -1 if top else 1
+    vstep = db + max(25.0, db)                       # layer-to-layer c/c
+
+    def row(count, y):
+        if count <= 0:
+            return
+        if count == 1:
+            pts.append((b / 2.0, y))
+            return
+        for i in range(count):
+            pts.append((x0 + (x1 - x0) * i / (count - 1), y))
+
+    if bundled:
+        groups = math.ceil(n / 2)
+        gcap = cap
+        fits = groups <= gcap
+        row_pts = []
+        # place bundle positions in a row; second bar of each bundle sits
+        # directly below (top) / above (bottom) the first one.
+        tmp = []
+        if groups == 1:
+            tmp = [b / 2.0]
+        else:
+            tmp = [x0 + (x1 - x0) * i / (groups - 1) for i in range(groups)]
+        remaining = n
+        for gx in tmp:
+            pts.append((gx, y_edge))
+            remaining -= 1
+            if remaining > 0:
+                pts.append((gx, y_edge + sign * db))   # touching bar
+                remaining -= 1
+        return pts, 1, fits, "bundled"
+
+    if n <= cap:
+        row(n, y_edge)
+        return pts, 1, True, "single layer"
+
+    # two layers
+    n1 = cap
+    n2 = n - cap
+    row(n1, y_edge)
+    row(n2, y_edge + sign * vstep)
+    fits = n2 <= cap
+    return pts, 2, fits, "two layers"
+
+
+def centroid_y(pts, h, top):
+    """Distance of bar-group centroid from its nearest face."""
+    if not pts:
+        return 0.0
+    ymean = sum(p[1] for p in pts) / len(pts)
+    return (h - ymean) if top else ymean
+
+
+def required_legs(n_in_layer):
+    """Legs needed so corners + alternate bars are laterally supported."""
+    if n_in_layer <= 2:
+        return 2
+    return (n_in_layer + 1) // 2 if n_in_layer % 2 else n_in_layer // 2 + 1
+
+
+def flexural_capacity(As, b, d, fc, fy):
+    a = As * fy / (0.85 * fc * b)
+    Mn = As * fy * (d - a / 2.0) / 1e6
+    return PHI_FLEX * Mn, a
+
+
+def design_beam(inp, glob):
+    """Takes raw input dict + global material dict, returns full result dict."""
+    fc, fy, fyt = glob["fc"], glob["fy"], glob["fyt"]
+    cover, dagg = glob["cover"], glob["dagg"]
+    b, h = inp["b"], inp["h"]
+    dtie = inp["dtie"]
+
+    # --- bar layouts ---------------------------------------------------
+    top_pts, top_layers, top_fit, top_how = layout_bars(
+        inp["n_top"], b, h, cover, dtie, inp["d_top"], dagg, True, inp["bundle_top"])
+    bot_pts, bot_layers, bot_fit, bot_how = layout_bars(
+        inp["n_bot"], b, h, cover, dtie, inp["d_bot"], dagg, False, inp["bundle_bot"])
+
+    # --- effective depths ---------------------------------------------
+    d_bot_c = centroid_y(bot_pts, h, top=False)       # tension (sagging)
+    d_top_c = centroid_y(top_pts, h, top=True)        # tension (hogging)
+    d = h - d_bot_c                                   # for tie spacing / As,min
+    d_neg = h - d_top_c
+
+    # --- confinement ties (NSCP 418.6.4) -----------------------------
+    db_min = min(inp["d_top"], inp["d_bot"])
+    s_d4 = d / 4.0
+    s_6db = 6.0 * db_min
+    s_max = 150.0
+    s_hoop_raw = min(s_d4, s_6db, s_max)
+    s_hoop = floor_to(s_hoop_raw, 5)
+    governs = {s_d4: "d/4", s_6db: "6db(min)", s_max: "150 mm"}[s_hoop_raw]
+
+    s_rest_raw = d / 2.0
+    s_rest = floor_to(s_rest_raw, 5)
+
+    zone = 2.0 * h
+    first = 50
+    n_first = 2                                       # 1st at 50, then 50 more
+    n_mid = max(int(math.ceil((zone - n_first * first) / s_hoop)), 0)
+
+    # --- checks -------------------------------------------------------
+    notes, warns = [], []
+    As_top = inp["n_top"] * bar_area(inp["d_top"])
+    As_bot = inp["n_bot"] * bar_area(inp["d_bot"])
+
+    if b < max(0.3 * h, 250):
+        warns.append(f"418.6.2.1: bw={b:.0f} < max(0.3h={0.3*h:.0f}, 250) mm")
+    if h / 1.0 and (b / h) > 1.0:
+        notes.append("Beam is wider than deep - check if it behaves as a beam.")
+    if inp["n_top"] < 2 or inp["n_bot"] < 2:
+        warns.append("418.6.3.1: min. 2 continuous bars at top AND bottom")
+    if not top_fit:
+        warns.append("TOP bars do not fit in <=2 layers with min. clear spacing")
+    if not bot_fit:
+        warns.append("BOTTOM bars do not fit in <=2 layers with min. clear spacing")
+
+    As_min = max(0.25 * math.sqrt(fc) / fy, 1.4 / fy) * b * d       # 409.6.1.2
+    if As_top < As_min:
+        warns.append(f"As,top={As_top:.0f} < As,min={As_min:.0f} mm2 (409.6.1.2)")
+    if As_bot < As_min:
+        warns.append(f"As,bot={As_bot:.0f} < As,min={As_min:.0f} mm2 (409.6.1.2)")
+
+    rho_top, rho_bot = As_top / (b * d_neg), As_bot / (b * d)
+    if max(rho_top, rho_bot) > 0.025:
+        warns.append(f"418.6.3.1: rho={max(rho_top, rho_bot):.4f} > 0.025")
+
+    phiMn_neg, _ = flexural_capacity(As_top, b, d_neg, fc, fy)
+    phiMn_pos, _ = flexural_capacity(As_bot, b, d, fc, fy)
+    if As_bot < 0.5 * As_top:
+        warns.append("418.6.3.2: As(bot) at support < 1/2 As(top) "
+                     "(Mn+ must be >= 1/2 Mn-)")
+
+    # tie legs vs lateral support of bars (25.7.2.3)
+    cap_t = layer_capacity(b, cover, dtie, inp["d_top"], dagg)
+    cap_b = layer_capacity(b, cover, dtie, inp["d_bot"], dagg)
+    n_top_row = min(inp["n_top"], cap_t) if not inp["bundle_top"] else math.ceil(inp["n_top"] / 2)
+    n_bot_row = min(inp["n_bot"], cap_b) if not inp["bundle_bot"] else math.ceil(inp["n_bot"] / 2)
+    legs_req = max(required_legs(n_top_row), required_legs(n_bot_row))
+    if inp["legs"] < legs_req:
+        warns.append(f"25.7.2.3/418.6.4.3: {inp['legs']} legs given, "
+                     f"{legs_req} legs needed to support corner & alternate bars")
+    if inp["legs"] < 2:
+        warns.append("At least 2 legs (closed hoop) required")
+
+    # web (skin) bars
+    if inp["n_web"] > 0:
+        if inp["n_web"] % 2:
+            warns.append("Web bars should be symmetrical (even number)")
+        if h > 900 and inp["n_web"] == 0:
+            warns.append("409.7.2.3: skin reinforcement required for h > 900 mm")
+    elif h > 900:
+        warns.append("409.7.2.3: skin reinforcement required for h > 900 mm")
+
+    # web bar layout
+    web_pts = []
+    if inp["n_web"] > 0:
+        per_side = inp["n_web"] // 2
+        x0 = cover + dtie + inp["d_web"] / 2.0
+        y_lo = cover + dtie + inp["d_bot"] / 2.0
+        y_hi = h - (cover + dtie + inp["d_top"] / 2.0)
+        for i in range(1, per_side + 1):
+            y = y_lo + (y_hi - y_lo) * i / (per_side + 1)
+            web_pts.append((x0, y))
+            web_pts.append((b - x0, y))
+
+    return dict(
+        inp=inp, d=d, d_neg=d_neg, As_top=As_top, As_bot=As_bot, As_min=As_min,
+        rho_top=rho_top, rho_bot=rho_bot,
+        phiMn_neg=phiMn_neg, phiMn_pos=phiMn_pos,
+        s_hoop=s_hoop, s_hoop_gov=governs, s_rest=s_rest,
+        n_first=n_first, first=first, n_mid=n_mid, zone=zone,
+        top_pts=top_pts, bot_pts=bot_pts, web_pts=web_pts,
+        top_how=top_how, bot_how=bot_how, top_layers=top_layers, bot_layers=bot_layers,
+        legs_req=legs_req, warns=warns, notes=notes,
+    )
+
+
+# ----------------------------------------------------------------------
+#  TEXT FOR THE SCHEDULE (same wording style as the sample sheet)
+# ----------------------------------------------------------------------
+def schedule_lines(r):
+    i = r["inp"]
+    top = f"{i['n_top']}-\u00d8{i['d_top']:g} TOP BAR" + (" (BUNDLED)" if i["bundle_top"] else "")
+    bot = f"{i['n_bot']}-\u00d8{i['d_bot']:g} BOT. BAR" + (" (BUNDLED)" if i["bundle_bot"] else "")
+    web = f"{i['n_web']}-\u00d8{i['d_web']:g} WEB BAR (SIDE FACE)" if i["n_web"] else None
+    ties = [
+        "@ SUPPORT:",
+        f"{r['n_first']} SETS \u00d8{i['dtie']:g} @ {r['first']}mm,",
+        f"{r['n_mid']} SETS \u00d8{i['dtie']:g} @ {r['s_hoop']}mm O.C.,",
+        f"REST \u00d8{i['dtie']:g} @ {r['s_rest']}mm O.C.",
+    ]
+    return top, bot, web, ties
+
+
+# ----------------------------------------------------------------------
+#  CONSOLE TABLE
+# ----------------------------------------------------------------------
+def print_table(results):
+    line = "=" * PRINT_WIDTH
+    print("\n" + line)
+    print("BEAM SCHEDULE  (NSCP 2015)".center(PRINT_WIDTH))
+    print(line)
+    hdr = f"{'MARK':<8}{'SIZE (b x h)':<14}{'TOP BARS':<20}{'BOT. BARS':<20}{'WEB BARS':<18}{'LEGS':<6}{'d (mm)':<8}"
+    print(hdr)
+    print("-" * PRINT_WIDTH)
+    for r in results:
+        i = r["inp"]
+        top = f"{i['n_top']}-\u00d8{i['d_top']:g}" + ("(B)" if i["bundle_top"] else "")
+        bot = f"{i['n_bot']}-\u00d8{i['d_bot']:g}" + ("(B)" if i["bundle_bot"] else "")
+        web = f"{i['n_web']}-\u00d8{i['d_web']:g}" if i["n_web"] else "-"
+        print(f"{i['name']:<8}{i['b']:.0f} x {i['h']:.0f}".ljust(22)
+              + f"{top:<20}{bot:<20}{web:<18}{i['legs']:<6}{r['d']:<8.0f}")
+        print(f"{'':<8}TIES @ SUPPORT (within 2h = {r['zone']:.0f} mm from column face): "
+              f"{r['n_first']} sets \u00d8{i['dtie']:g} @ {r['first']} mm, "
+              f"{r['n_mid']} sets @ {r['s_hoop']} mm o.c. [governs: {r['s_hoop_gov']}]")
+        print(f"{'':<8}TIES @ MIDSPAN (rest of beam): \u00d8{i['dtie']:g} @ {r['s_rest']} mm o.c. (<= d/2)")
+        print(f"{'':<8}As,top = {r['As_top']:.0f} mm2 | As,bot = {r['As_bot']:.0f} mm2 | "
+              f"phiMn(-) = {r['phiMn_neg']:.1f} kN-m | phiMn(+) = {r['phiMn_pos']:.1f} kN-m")
+        for w in r["warns"]:
+            print(f"{'':<8}** WARNING: {w}")
+        for n in r["notes"]:
+            print(f"{'':<8}   note: {n}")
+        print("-" * PRINT_WIDTH)
+    print()
+
+
+# ----------------------------------------------------------------------
+#  DRAWN BEAM SCHEDULE (matplotlib)
+# ----------------------------------------------------------------------
+def build_figure(results, glob):
+    n = max(len(results), 1)
+    row_h = 13.0
+    fig_h = 1.6 + row_h * n
+    fig = Figure(figsize=(13, fig_h))
+    ax = fig.add_subplot(111)
+    fig.patch.set_facecolor("black")
+    ax.set_facecolor("black")
+    ax.set_xlim(0, 130)
+    ax.set_ylim(-row_h * n, 6)
+    ax.set_aspect("equal")
+    ax.axis("off")
+
+    Y = "#ffff00"; G = "#00ff00"; R = "#ff3030"; C = "#00e0e0"; W = "white"
+    ax.text(2, 2.6, "BEAM SCHEDULE", color=W, fontsize=22, va="center")
+    ax.text(2, 5.0, "NSCP 2015", color=Y, fontsize=9, va="center")
+    ax.add_patch(Rectangle((0, -row_h * n), 130, row_h * n, fill=False, ec=G, lw=1.3))
+    ax.plot([22, 22], [0, -row_h * n], color=Y, lw=1.2)
+
+    for idx, r in enumerate(results):
+        i = r["inp"]
+        top_y = -row_h * idx
+        if idx > 0:
+            ax.plot([0, 130], [top_y, top_y], color=G, lw=0.8)
+        cy = top_y - row_h / 2.0
+
+        ax.text(11, cy, i["name"], color=Y, fontsize=13, ha="center", va="center")
+
+        # --- section drawing (scaled to fit the row) ---
+        scale = min(8.0 / i["h"], 6.0 / i["b"])  # drawing units per mm
+        sw, sh = i["b"] * scale, i["h"] * scale
+        ox, oy = 55, cy - sh / 2.0
+        ax.add_patch(Rectangle((ox, oy), sw, sh, fill=False, ec=Y, lw=1.4))
+        cv = glob["cover"] * scale
+        ax.add_patch(FancyBboxPatch(
+            (ox + cv, oy + cv), sw - 2 * cv, sh - 2 * cv,
+            boxstyle=f"round,pad=0,rounding_size={max(cv * 0.8, 0.01)}",
+            fill=False, ec=G, lw=1.1))
+
+        def dots(pts, dia, col):
+            for (px, py) in pts:
+                ax.add_patch(Circle((ox + px * scale, oy + py * scale),
+                                    max(dia * scale / 2.0, 0.05), fc=col, ec=col))
+        dots(r["top_pts"], i["d_top"], G)
+        dots(r["bot_pts"], i["d_bot"], G)
+        dots(r["web_pts"], i["d_web"], G)
+
+        # dimensions
+        ax.annotate("", xy=(ox, oy + sh + 0.45), xytext=(ox + sw, oy + sh + 0.45),
+                    arrowprops=dict(arrowstyle="<->", color=C, lw=0.9))
+        ax.text(ox + sw / 2, oy + sh + 0.75, f"{i['b']:.0f}", color=Y, ha="center", fontsize=10)
+        ax.annotate("", xy=(ox - 0.45, oy), xytext=(ox - 0.45, oy + sh),
+                    arrowprops=dict(arrowstyle="<->", color=C, lw=0.9))
+        ax.text(ox - 0.75, oy + sh / 2, f"{i['h']:.0f}", color=Y, ha="right",
+                va="center", rotation=90, fontsize=10)
+
+        # leaders + text
+        top_t, bot_t, web_t, ties = schedule_lines(r)
+        tx = ox + sw + 9
+        if r["top_pts"]:
+            tp = r["top_pts"][-1]
+            ax.plot([ox + tp[0] * scale, tx - 0.3], [oy + tp[1] * scale, cy + 4.2],
+                    color=R, lw=0.9)
+        ax.text(tx, cy + 4.2, top_t, color=Y, fontsize=9.5, va="center")
+        ax.plot([ox + sw * 0.95, tx - 0.3], [oy + sh * 0.5, cy + 0.2], color=R, lw=0.9)
+        for k, t in enumerate(ties):
+            ax.text(tx, cy + 1.9 - 1.3 * k, t, color=Y, fontsize=8.5, va="center")
+        if web_t:
+            ax.text(tx, cy - 3.4, web_t, color=Y, fontsize=8.5, va="center")
+        if r["bot_pts"]:
+            bp = r["bot_pts"][-1]
+            ax.plot([ox + bp[0] * scale, tx - 0.3], [oy + bp[1] * scale, cy - 5.0],
+                    color=R, lw=0.9)
+        ax.text(tx, cy - 5.0, bot_t, color=Y, fontsize=9.5, va="center")
+        ax.text(tx + 38, cy - 5.0, f"{i['legs']}-LEGGED TIES", color=C, fontsize=8, va="center")
+
+    return fig
+
+
+def draw_schedule(results, glob, filename="beam_schedule.png", show=False):
+    if not HAS_MPL:
+        print("matplotlib not installed - drawing skipped.  (pip install matplotlib)")
+        return
+    fig = build_figure(results, glob)
+    fig.savefig(filename, dpi=170, facecolor="black", bbox_inches="tight")
+    print(f"Drawing saved: {filename}")
+
+
+# ----------------------------------------------------------------------
+#  EXPORT
+# ----------------------------------------------------------------------
+def export_csv(results, filename="beam_schedule.csv"):
+    import csv
+    with open(filename, "w", newline="", encoding="utf-8-sig") as f:
+        w = csv.writer(f)
+        w.writerow(["Mark", "b (mm)", "h (mm)", "d (mm)", "Top bars", "Bot bars", "Web bars",
+                    "Tie dia", "Legs", "Support ties", "Midspan ties",
+                    "As top (mm2)", "As bot (mm2)", "phiMn- (kN-m)", "phiMn+ (kN-m)", "Warnings"])
+        for r in results:
+            i = r["inp"]
+            w.writerow([
+                i["name"], i["b"], i["h"], round(r["d"]),
+                f"{i['n_top']}-{i['d_top']:g}" + (" bundled" if i["bundle_top"] else ""),
+                f"{i['n_bot']}-{i['d_bot']:g}" + (" bundled" if i["bundle_bot"] else ""),
+                f"{i['n_web']}-{i['d_web']:g}" if i["n_web"] else "-",
+                i["dtie"], i["legs"],
+                f"{r['n_first']} sets @ {r['first']}; {r['n_mid']} sets @ {r['s_hoop']}",
+                f"@ {r['s_rest']}",
+                round(r["As_top"]), round(r["As_bot"]),
+                round(r["phiMn_neg"], 1), round(r["phiMn_pos"], 1),
+                " | ".join(r["warns"]),
+            ])
+    print(f"CSV saved: {filename}")
+
+
+
+# ----------------------------------------------------------------------
+#  GUI  (tkinter - ships with Python, no install needed)
+# ----------------------------------------------------------------------
+def run_gui():
+    import tkinter as tk
+    from tkinter import ttk, messagebox, filedialog
+
+    canvas_cls = None
+    if HAS_MPL:
+        try:
+            from matplotlib.backends.backend_tkagg import FigureCanvasTkAgg
+            canvas_cls = FigureCanvasTkAgg
+        except Exception:
+            canvas_cls = None
+
+    class App(tk.Tk):
+        def __init__(self):
+            super().__init__()
+            self.title("Beam Modeler - NSCP 2015")
+            self.geometry("1380x820")
+            self.inputs = []          # raw input dicts
+            self.results = []         # design results
+            self.v = {}               # form variables
+            self._build_ui()
+            self.refresh()
+
+        # ---------------- UI construction ----------------
+        def _build_ui(self):
+            left = ttk.Frame(self, padding=8)
+            left.pack(side="left", fill="y")
+            right = ttk.Frame(self, padding=8)
+            right.pack(side="left", fill="both", expand=True)
+
+            # global data
+            g = ttk.LabelFrame(left, text="Material / detailing (NSCP 2015)", padding=6)
+            g.pack(fill="x")
+            for label, key, dflt in [("fc' (MPa)", "fc", "28"), ("fy main (MPa)", "fy", "420"),
+                                     ("fyt ties (MPa)", "fyt", "275"), ("Clear cover (mm)", "cover", "40"),
+                                     ("Max aggregate (mm)", "dagg", "20")]:
+                self._row(g, label, key, dflt)
+            ttk.Button(g, text="Apply / Recalculate all", command=self.refresh).pack(fill="x", pady=(4, 0))
+
+            # beam form
+            f = ttk.LabelFrame(left, text="Beam input", padding=6)
+            f.pack(fill="x", pady=8)
+            self._row(f, "Beam name", "name", "2B-1")
+            self._row(f, "Depth h (mm)", "h", "400")
+            self._row(f, "Width b (mm)", "b", "250")
+            self._row2(f, "Top bars (qty / dia)", "n_top", "4", "d_top", "16")
+            self._check(f, "Bundle top bars (pairs)", "bundle_top")
+            self._row2(f, "Bottom bars (qty / dia)", "n_bot", "3", "d_bot", "16")
+            self._check(f, "Bundle bottom bars (pairs)", "bundle_bot")
+            self._row2(f, "Web bars total (qty / dia)", "n_web", "0", "d_web", "12")
+            self._row2(f, "Tie legs / tie dia (mm)", "legs", "2", "dtie", "10")
+
+            bf = ttk.Frame(f)
+            bf.pack(fill="x", pady=(6, 0))
+            ttk.Button(bf, text="Add Beam", command=self.add_beam).pack(side="left", expand=True, fill="x")
+            ttk.Button(bf, text="Update Selected", command=self.update_beam).pack(side="left", expand=True, fill="x")
+            bf2 = ttk.Frame(f)
+            bf2.pack(fill="x", pady=2)
+            ttk.Button(bf2, text="Delete Selected", command=self.delete_beam).pack(side="left", expand=True, fill="x")
+            ttk.Button(bf2, text="Duplicate", command=self.dup_beam).pack(side="left", expand=True, fill="x")
+
+            ex = ttk.LabelFrame(left, text="Export", padding=6)
+            ex.pack(fill="x")
+            ttk.Button(ex, text="Save drawing (PNG)", command=self.save_png).pack(fill="x")
+            ttk.Button(ex, text="Save table (CSV)", command=self.save_csv).pack(fill="x", pady=2)
+
+            # right: tabs
+            nb = ttk.Notebook(right)
+            nb.pack(fill="both", expand=True)
+            t1 = ttk.Frame(nb); nb.add(t1, text="Beam Schedule Table")
+            t2 = ttk.Frame(nb); nb.add(t2, text="Drawing")
+
+            cols = ("mark", "size", "top", "bot", "web", "legs", "d", "sup", "mid", "chk")
+            heads = ("Mark", "Size b x h", "Top bars", "Bot. bars", "Web bars", "Legs", "d (mm)",
+                     "Ties @ support (2h)", "Ties @ rest", "Checks")
+            widths = (70, 90, 90, 90, 80, 45, 55, 300, 140, 70)
+            self.tree = ttk.Treeview(t1, columns=cols, show="headings", height=12, selectmode="browse")
+            for c, h_, w in zip(cols, heads, widths):
+                self.tree.heading(c, text=h_)
+                self.tree.column(c, width=w, anchor="w")
+            self.tree.pack(fill="x")
+            self.tree.bind("<<TreeviewSelect>>", self.on_select)
+            self.tree.tag_configure("warn", foreground="#b00020")
+
+            self.detail = tk.Text(t1, height=14, wrap="word", font=("Consolas", 10))
+            self.detail.pack(fill="both", expand=True, pady=(8, 0))
+
+            self.fig_holder = t2
+            self.canvas = None
+
+        def _row(self, parent, label, key, dflt):
+            fr = ttk.Frame(parent); fr.pack(fill="x", pady=1)
+            ttk.Label(fr, text=label, width=24).pack(side="left")
+            self.v[key] = tk.StringVar(value=dflt)
+            ttk.Entry(fr, textvariable=self.v[key], width=12).pack(side="left")
+
+        def _row2(self, parent, label, k1, d1, k2, d2):
+            fr = ttk.Frame(parent); fr.pack(fill="x", pady=1)
+            ttk.Label(fr, text=label, width=24).pack(side="left")
+            self.v[k1] = tk.StringVar(value=d1)
+            self.v[k2] = tk.StringVar(value=d2)
+            ttk.Entry(fr, textvariable=self.v[k1], width=5).pack(side="left")
+            ttk.Label(fr, text=" / ").pack(side="left")
+            ttk.Entry(fr, textvariable=self.v[k2], width=5).pack(side="left")
+
+        def _check(self, parent, label, key):
+            self.v[key] = tk.BooleanVar(value=False)
+            ttk.Checkbutton(parent, text=label, variable=self.v[key]).pack(anchor="w", padx=20)
+
+        # ---------------- data handling ----------------
+        def glob(self):
+            try:
+                g = {k: float(self.v[k].get()) for k in ("fc", "fy", "fyt", "cover", "dagg")}
+            except ValueError:
+                raise ValueError("Material/detailing values must be numbers.")
+            if min(g.values()) <= 0:
+                raise ValueError("Material/detailing values must be positive.")
+            return g
+
+        def read_form(self):
+            def fl(k, name):
+                try:
+                    x = float(self.v[k].get())
+                except ValueError:
+                    raise ValueError(f"{name} must be a number.")
+                if x <= 0:
+                    raise ValueError(f"{name} must be greater than zero.")
+                return x
+
+            def it(k, name, mn=0):
+                try:
+                    x = int(float(self.v[k].get()))
+                except ValueError:
+                    raise ValueError(f"{name} must be a whole number.")
+                if x < mn:
+                    raise ValueError(f"{name} must be >= {mn}.")
+                return x
+
+            name = self.v["name"].get().strip()
+            if not name:
+                raise ValueError("Enter a beam name.")
+            return dict(
+                name=name, h=fl("h", "Depth"), b=fl("b", "Width"),
+                n_top=it("n_top", "Top bars"), d_top=fl("d_top", "Top bar dia"),
+                bundle_top=bool(self.v["bundle_top"].get()),
+                n_bot=it("n_bot", "Bottom bars"), d_bot=fl("d_bot", "Bottom bar dia"),
+                bundle_bot=bool(self.v["bundle_bot"].get()),
+                n_web=it("n_web", "Web bars"), d_web=fl("d_web", "Web bar dia"),
+                legs=it("legs", "Legs", 2), dtie=fl("dtie", "Tie dia"))
+
+        def selected_index(self):
+            sel = self.tree.selection()
+            return self.tree.index(sel[0]) if sel else None
+
+        def add_beam(self):
+            try:
+                self.inputs.append(self.read_form())
+            except ValueError as e:
+                return messagebox.showerror("Input error", str(e))
+            self.refresh()
+            self._bump_name()
+
+        def update_beam(self):
+            idx = self.selected_index()
+            if idx is None:
+                return messagebox.showinfo("Update", "Select a beam in the table first.")
+            try:
+                self.inputs[idx] = self.read_form()
+            except ValueError as e:
+                return messagebox.showerror("Input error", str(e))
+            self.refresh(select=idx)
+
+        def delete_beam(self):
+            idx = self.selected_index()
+            if idx is None:
+                return
+            del self.inputs[idx]
+            self.refresh()
+
+        def dup_beam(self):
+            idx = self.selected_index()
+            if idx is None:
+                return
+            c = dict(self.inputs[idx]); c["name"] += "-copy"
+            self.inputs.append(c)
+            self.refresh()
+
+        def _bump_name(self):
+            import re
+            m = re.match(r"^(.*?)(\d+)$", self.v["name"].get())
+            if m:
+                self.v["name"].set(m.group(1) + str(int(m.group(2)) + 1))
+
+        def on_select(self, _e=None):
+            idx = self.selected_index()
+            if idx is None or idx >= len(self.inputs):
+                return
+            i = self.inputs[idx]
+            for k, val in i.items():
+                if k in self.v:
+                    if isinstance(self.v[k], tk.BooleanVar):
+                        self.v[k].set(bool(val))
+                    else:
+                        self.v[k].set(f"{val:g}" if isinstance(val, float) else str(val))
+            self.show_detail(self.results[idx])
+
+        def show_detail(self, r):
+            i = r["inp"]
+            top, bot, web, ties = schedule_lines(r)
+            lines = [f"BEAM {i['name']}   {i['b']:.0f} x {i['h']:.0f} mm   (d = {r['d']:.0f} mm)", "",
+                     top, bot] + ([web] if web else []) + [f"{i['legs']}-LEGGED TIES", ""] + ties + [
+                     "", f"Hoop zone = 2h = {r['zone']:.0f} mm from face of support; "
+                     f"hoop spacing governed by {r['s_hoop_gov']}",
+                     f"As,top = {r['As_top']:.0f} mm2   As,bot = {r['As_bot']:.0f} mm2   "
+                     f"As,min = {r['As_min']:.0f} mm2",
+                     f"phiMn(-) = {r['phiMn_neg']:.1f} kN-m   phiMn(+) = {r['phiMn_pos']:.1f} kN-m", ""]
+            lines += [f"** {w}" for w in r["warns"]] or ["All checks OK."]
+            lines += [f"note: {n}" for n in r["notes"]]
+            self.detail.delete("1.0", "end")
+            self.detail.insert("1.0", "\n".join(lines))
+
+        def refresh(self, select=None):
+            try:
+                g = self.glob()
+            except ValueError as e:
+                return messagebox.showerror("Input error", str(e))
+            self._g = g
+            self.results = [design_beam(i, g) for i in self.inputs]
+            self.tree.delete(*self.tree.get_children())
+            for r in self.results:
+                i = r["inp"]
+                top = f"{i['n_top']}-\u00d8{i['d_top']:g}" + (" (B)" if i["bundle_top"] else "")
+                bot = f"{i['n_bot']}-\u00d8{i['d_bot']:g}" + (" (B)" if i["bundle_bot"] else "")
+                web = f"{i['n_web']}-\u00d8{i['d_web']:g}" if i["n_web"] else "-"
+                sup = (f"{r['n_first']} sets @ {r['first']}, {r['n_mid']} sets @ {r['s_hoop']} mm "
+                       f"(\u00d8{i['dtie']:g})")
+                mid = f"\u00d8{i['dtie']:g} @ {r['s_rest']} mm"
+                chk = f"{len(r['warns'])} warn" if r["warns"] else "OK"
+                self.tree.insert("", "end", values=(i["name"], f"{i['b']:.0f} x {i['h']:.0f}", top, bot,
+                                 web, i["legs"], f"{r['d']:.0f}", sup, mid, chk),
+                                 tags=("warn",) if r["warns"] else ())
+            kids = self.tree.get_children()
+            if kids:
+                k = kids[select if select is not None else -1]
+                self.tree.selection_set(k)
+                self.show_detail(self.results[self.tree.index(k)])
+            else:
+                self.detail.delete("1.0", "end")
+            self.draw()
+
+        def draw(self):
+            if self.canvas is not None:
+                self.canvas.get_tk_widget().destroy()
+                self.canvas = None
+            for w in self.fig_holder.winfo_children():
+                w.destroy()
+            if canvas_cls is None:
+                ttk.Label(self.fig_holder, text="Install matplotlib to see the drawing:\n"
+                          "pip install matplotlib").pack(pady=40)
+                return
+            if not self.results:
+                ttk.Label(self.fig_holder, text="Add a beam to see the schedule drawing.").pack(pady=40)
+                return
+            fig = build_figure(self.results, self._g)
+            self.canvas = canvas_cls(fig, master=self.fig_holder)
+            self.canvas.draw()
+            self.canvas.get_tk_widget().pack(fill="both", expand=True)
+
+        # ---------------- export ----------------
+        def save_png(self):
+            if not self.results or not HAS_MPL:
+                return messagebox.showinfo("Save", "Nothing to save (or matplotlib missing).")
+            fn = filedialog.asksaveasfilename(defaultextension=".png", initialfile="beam_schedule.png",
+                                              filetypes=[("PNG image", "*.png")])
+            if fn:
+                build_figure(self.results, self._g).savefig(fn, dpi=170, facecolor="black",
+                                                            bbox_inches="tight")
+                messagebox.showinfo("Saved", fn)
+
+        def save_csv(self):
+            if not self.results:
+                return messagebox.showinfo("Save", "Nothing to save.")
+            fn = filedialog.asksaveasfilename(defaultextension=".csv", initialfile="beam_schedule.csv",
+                                              filetypes=[("CSV", "*.csv")])
+            if fn:
+                export_csv(self.results, fn)
+                messagebox.showinfo("Saved", fn)
+
+    App().mainloop()
+
+
+# ----------------------------------------------------------------------
+#  MAIN
+# ----------------------------------------------------------------------
+def get_globals():
+    print("\n--- GLOBAL MATERIAL / DETAILING DATA (press Enter for defaults) ---")
+    return dict(
+        fc=ask_float("Concrete fc' (MPa)", 28),
+        fy=ask_float("Longitudinal bar fy (MPa)", 420),
+        fyt=ask_float("Tie/stirrup fyt (MPa)", 275),
+        cover=ask_float("Clear cover to ties (mm)", 40),
+        dagg=ask_float("Max. aggregate size (mm)", 20),
+    )
+
+
+def get_beam(glob, default_tie=10):
+    print("\n--- NEW BEAM ---")
+    name = ask_str("Beam name / mark (e.g. 2B-1)")
+    h = ask_float("Depth, h (mm)")
+    b = ask_float("Width, b (mm)")
+
+    n_top = ask_int("No. of TOP bars", minimum=0)
+    d_top = ask_float("  TOP bar diameter (mm)", 16) if n_top else 16
+    bundle_top = ask_yes("  Bundle TOP bars (pairs)?", "n") if n_top > 1 else False
+
+    n_bot = ask_int("No. of BOTTOM bars", minimum=0)
+    d_bot = ask_float("  BOTTOM bar diameter (mm)", 16) if n_bot else 16
+    bundle_bot = ask_yes("  Bundle BOTTOM bars (pairs)?", "n") if n_bot > 1 else False
+
+    n_web = ask_int("Total no. of WEB (side) bars - both faces", 0, minimum=0)
+    d_web = ask_float("  WEB bar diameter (mm)", 12) if n_web else 12
+
+    legs = ask_int("No. of LEGS per tie set (2 = single hoop)", 2, minimum=2)
+    dtie = ask_float("Tie diameter (mm)", default_tie)
+
+    return dict(name=name, h=h, b=b, n_top=n_top, d_top=d_top, bundle_top=bundle_top,
+                n_bot=n_bot, d_bot=d_bot, bundle_bot=bundle_bot,
+                n_web=n_web, d_web=d_web, legs=legs, dtie=dtie)
+
+
+def main():
+    print("=" * 70)
+    print("   BEAM MODELER - NSCP 2015 (Special Moment Frame beam detailing)")
+    print("=" * 70)
+    glob = get_globals()
+    results = []
+
+    while True:
+        inp = get_beam(glob)
+        res = design_beam(inp, glob)
+        results.append(res)
+        print_table(results)          # beam goes straight into the table
+
+        if not ask_yes("Add another beam?", "y"):
+            break
+
+    # Final outputs
+    if HAS_MPL:
+        draw_schedule(results, glob)
+    if ask_yes("Export table to CSV?", "n"):
+        export_csv(results)
+    print("\nDone.")
+
+
+if __name__ == "__main__":
+    if "--cli" in sys.argv:
+        try:
+            main()
+        except (KeyboardInterrupt, EOFError):
+            print("\nCancelled.")
+    else:
+        try:
+            import tkinter  # noqa: F401
+        except Exception:
+            print("tkinter not available - running terminal version.")
+            main()
+        else:
+            run_gui()
